@@ -120,6 +120,55 @@ router.get('/me', authMiddleware, async (req: AuthRequest, res) => {
   }
 });
 
+const isAllowedAppRedirect = (uri: string): boolean => {
+  return (
+    uri.startsWith('com.grokdev://') ||
+    uri.startsWith('exp://') ||
+    uri.startsWith('exps://') ||
+    uri.startsWith('http://localhost:') ||
+    uri.startsWith('http://127.0.0.1:')
+  );
+};
+
+// Initiate GitHub OAuth from Expo Go, dev builds, or production APKs
+router.get('/github/start', (req, res) => {
+  const clientId = process.env.GITHUB_CLIENT_ID;
+  if (!clientId) {
+    return res.status(500).json({ error: 'GITHUB_CLIENT_ID is not configured on the server' });
+  }
+
+  const rawRedirect = typeof req.query.app_redirect === 'string' ? req.query.app_redirect : 'com.grokdev://oauth';
+  if (!isAllowedAppRedirect(rawRedirect)) {
+    return res.status(400).json({ error: 'Invalid app_redirect URI' });
+  }
+
+  const callbackUri = `${req.protocol}://${req.get('host')}/auth/github/callback`;
+  const githubAuthUrl =
+    `https://github.com/login/oauth/authorize` +
+    `?client_id=${encodeURIComponent(clientId)}` +
+    `&redirect_uri=${encodeURIComponent(callbackUri)}` +
+    `&scope=${encodeURIComponent('repo,user')}` +
+    `&state=${encodeURIComponent(rawRedirect)}`;
+
+  return res.redirect(githubAuthUrl);
+});
+
+// Single GitHub OAuth callback that relays back to Expo Go or the installed APK
+router.get('/github/callback', (req, res) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  const error = typeof req.query.error === 'string' ? req.query.error : '';
+  const rawState = typeof req.query.state === 'string' ? req.query.state : 'com.grokdev://oauth';
+
+  const targetBase = isAllowedAppRedirect(rawState) ? rawState : 'com.grokdev://oauth';
+  const separator = targetBase.includes('?') ? '&' : '?';
+
+  if (error || !code) {
+    return res.redirect(`${targetBase}${separator}error=${encodeURIComponent(error || 'access_denied')}`);
+  }
+
+  return res.redirect(`${targetBase}${separator}code=${encodeURIComponent(code)}`);
+});
+
 router.post('/github', async (req, res) => {
   const { code, redirectUri } = req.body;
 

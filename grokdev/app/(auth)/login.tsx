@@ -1,21 +1,52 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, Alert, StyleSheet, Image } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, Alert, StyleSheet, Image, ActivityIndicator, AppState } from 'react-native';
 import * as Linking from 'expo-linking';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Font, Radius, Spacing } from '../../constants/theme';
+import { API_BASE_URL } from '../../constants/Config';
 
 const GROK_LOGO = require('../../assets/Grok-trans.png');
 
-const GITHUB_CLIENT_ID = process.env.EXPO_PUBLIC_GITHUB_CLIENT_ID;
-
 export default function LoginScreen() {
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const pendingOAuthRef = useRef(false);
+
+  useEffect(() => {
+    const urlSub = Linking.addEventListener('url', ({ url }) => {
+      if (url && url.includes('oauth')) {
+        pendingOAuthRef.current = true;
+        setIsAuthenticating(true);
+      }
+    });
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && isAuthenticating) {
+        // Give deep-link routing a moment to navigate to /oauth; if user cancelled, reset button.
+        setTimeout(() => {
+          if (!pendingOAuthRef.current) {
+            setIsAuthenticating(false);
+          }
+        }, 1200);
+      }
+    });
+
+    return () => {
+      urlSub.remove();
+      appStateSub.remove();
+    };
+  }, [isAuthenticating]);
+
   const handleGitHubAuth = async () => {
+    if (isAuthenticating) return;
     try {
-      const redirectUri = Linking.createURL('oauth');
-      const authUrl = `https://github.com/login/oauth/authorize?client_id=${GITHUB_CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=repo,user`;
+      pendingOAuthRef.current = false;
+      setIsAuthenticating(true);
+      const appRedirect = Linking.createURL('oauth');
+      const authUrl = `${API_BASE_URL}/auth/github/start?app_redirect=${encodeURIComponent(appRedirect)}`;
       await Linking.openURL(authUrl);
     } catch (error: any) {
+      setIsAuthenticating(false);
       Alert.alert('Connection Error', error.message || 'Failed to open GitHub authentication.');
     }
   };
@@ -34,9 +65,23 @@ export default function LoginScreen() {
           </Text>
 
           <View style={styles.card}>
-            <TouchableOpacity style={styles.githubButton} onPress={handleGitHubAuth} activeOpacity={0.85}>
-              <Ionicons name="logo-github" size={22} color="#fff" />
-              <Text style={styles.githubButtonText}>Continue with GitHub</Text>
+            <TouchableOpacity
+              style={[styles.githubButton, isAuthenticating && styles.githubButtonDisabled]}
+              onPress={handleGitHubAuth}
+              disabled={isAuthenticating}
+              activeOpacity={0.85}
+            >
+              {isAuthenticating ? (
+                <>
+                  <ActivityIndicator size="small" color="#fff" />
+                  <Text style={styles.githubButtonText}>Connecting to GitHub...</Text>
+                </>
+              ) : (
+                <>
+                  <Ionicons name="logo-github" size={22} color="#fff" />
+                  <Text style={styles.githubButtonText}>Continue with GitHub</Text>
+                </>
+              )}
             </TouchableOpacity>
 
             <Text style={styles.terms}>
@@ -102,6 +147,9 @@ const styles = StyleSheet.create({
     height: 54,
     width: '100%',
     gap: Spacing.md,
+  },
+  githubButtonDisabled: {
+    opacity: 0.75,
   },
   githubButtonText: {
     color: Colors.white,

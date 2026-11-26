@@ -22,6 +22,8 @@ import * as Haptics from 'expo-haptics';
 import { useFileStore, getLanguageLabel, getLanguageColor } from '../store/fileStore';
 import { useRepoStore } from '../store/repoStore';
 import { useAuthStore } from '../store/authStore';
+import { useSettingsStore } from '../store/settingsStore';
+import { apiFetch } from '../utils/api';
 import Animated, {
   FadeIn,
   FadeInDown,
@@ -325,22 +327,24 @@ function tokenizeLine(line: string, language: string): Token[] {
 }
 
 // ─── Highlighted Line Component ──────────────────────────────────────────────
-const HighlightedLine = React.memo(({ line, language, lineNumber, totalLines }: {
+const HighlightedLine = React.memo(({ line, language, lineNumber, totalLines, fontSize, lineHeight }: {
   line: string;
   language: string;
   lineNumber: number;
   totalLines: number;
+  fontSize: number;
+  lineHeight: number;
 }) => {
   const tokens = useMemo(() => tokenizeLine(line, language), [line, language]);
   const gutterWidth = Math.max(3, String(totalLines).length) * 10 + 16;
 
   return (
-    <View style={lineStyles.lineRow}>
+    <View style={[lineStyles.lineRow, { minHeight: lineHeight }]}>
       <View style={[lineStyles.gutter, { width: gutterWidth }]}>
-        <Text style={lineStyles.lineNumber}>{lineNumber}</Text>
+        <Text style={[lineStyles.lineNumber, { lineHeight }]}>{lineNumber}</Text>
       </View>
       <View style={lineStyles.codeLine}>
-        <Text style={lineStyles.codeText}>
+        <Text style={[lineStyles.codeText, { fontSize, lineHeight }]}>
           {tokens.map((token, i) => (
             <Text
               key={i}
@@ -370,11 +374,19 @@ const lineStyles = StyleSheet.create({
     borderRightWidth: 1,
     borderRightColor: 'rgba(255,255,255,0.06)',
   },
+  editGutter: {
+    alignItems: 'flex-end',
+    justifyContent: 'flex-start',
+    paddingRight: GUTTER_PADDING,
+    borderRightWidth: 1,
+    borderRightColor: 'rgba(255,255,255,0.06)',
+  },
   lineNumber: {
     color: '#3E4451',
     fontSize: 12,
     fontFamily: EDITOR_FONT,
     lineHeight: LINE_HEIGHT,
+    includeFontPadding: false,
   },
   codeLine: {
     flex: 1,
@@ -693,6 +705,8 @@ export default function EditorScreen() {
   const { currentFile, setCurrentFile } = useFileStore();
   const { currentRepo, currentBranch } = useRepoStore();
   const { token } = useAuthStore();
+  const { editorFontSize } = useSettingsStore();
+  const editorLineHeight = Math.round(editorFontSize * 1.65);
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
@@ -725,19 +739,18 @@ export default function EditorScreen() {
   const lineCount = lines.length;
   const charCount = displayContent.length;
 
-  // Edit-mode wrapping: gutter + text widths derived from screen and gutter size
+  // Edit-mode wrapping: gutter width derived from line count
   const gutterWidth = Math.max(3, String(lineCount).length) * 10 + 16;
-  const editTextWidth = SCREEN_WIDTH - gutterWidth - GUTTER_PADDING;
 
-  // Map logical lines to wrapped visual rows using the hidden measurement Text,
-  // so the line-number gutter stays aligned when text wraps against the screen.
+  // Map logical lines to wrapped visual rows using the syntax-highlighted Text's
+  // onTextLayout, so the line-number gutter stays aligned when lines wrap.
   const gutterEntries = useMemo(() => {
-    const fallback = lines.map((_, i) => ({ number: i + 1, height: LINE_HEIGHT }));
+    const fallback = lines.map((_, i) => ({ number: i + 1, height: editorLineHeight }));
     if (!layoutLines || layoutLines.length === 0) return fallback;
 
     const entries: { number: number; height: number }[] = [];
     let li = 0;
-    let acc = '';
+    let accLen = 0;
     let startY: number | null = null;
     let lastBottom = 0;
 
@@ -745,23 +758,37 @@ export default function EditorScreen() {
       if (li >= lines.length) break;
       if (startY === null) startY = v.y;
       lastBottom = v.y + v.height;
-      acc += v.text;
-      const target = lines[li];
-      if (acc === target || (target === '' && v.text.trim() === '')) {
-        entries.push({ number: li + 1, height: Math.max(LINE_HEIGHT, lastBottom - (startY as number)) });
+
+      const rawText: string = v.text ?? '';
+      const hasNewline = rawText.endsWith('\n');
+      const cleanLen = hasNewline ? rawText.length - 1 : rawText.length;
+      accLen += cleanLen;
+
+      const targetLen = lines[li].length;
+      if (hasNewline || accLen >= targetLen) {
+        entries.push({
+          number: li + 1,
+          height: Math.max(editorLineHeight, lastBottom - startY),
+        });
         li++;
-        acc = '';
+        accLen = 0;
         startY = null;
       }
     }
 
     // Fill any logical lines the native layout did not report
     while (li < lines.length) {
-      entries.push({ number: li + 1, height: LINE_HEIGHT });
+      entries.push({ number: li + 1, height: editorLineHeight });
       li++;
     }
     return entries;
-  }, [lines, layoutLines]);
+  }, [lines, layoutLines, editorLineHeight]);
+
+  // Tokenized lines for live syntax highlighting in edit mode
+  const editHighlightedLines = useMemo(() => {
+    if (!isEditing) return null;
+    return lines.map((line) => tokenizeLine(line, language));
+  }, [isEditing, lines, language]);
 
   // Search
   const searchMatches = useMemo(() => {
@@ -790,7 +817,7 @@ export default function EditorScreen() {
   };
 
   const scrollToLine = (lineIdx: number) => {
-    scrollRef.current?.scrollTo({ y: lineIdx * 22 - 100, animated: true });
+    scrollRef.current?.scrollTo({ y: lineIdx * editorLineHeight - 100, animated: true });
   };
 
   // Edit mode
@@ -884,7 +911,7 @@ export default function EditorScreen() {
 
     setCommitLoading(true);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}/repos/${currentRepo.owner.login}/${currentRepo.name}/commit`,
         {
           method: 'POST',
@@ -1070,24 +1097,44 @@ export default function EditorScreen() {
               keyboardShouldPersistTaps="always"
             >
               {isEditing ? (
-                <View style={{ flexDirection: 'row' }}>
-                  {/* Fixed-Width Gutter for Line Numbers (Edit Mode, wrap-aligned) */}
-                  <View style={[lineStyles.gutter, { width: gutterWidth }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+                  {/* Fixed-Width Gutter for Line Numbers (Edit Mode, top- & wrap-aligned) */}
+                  <View style={[lineStyles.editGutter, { width: gutterWidth }]}>
                     {gutterEntries.map((entry) => (
                       <View
                         key={entry.number}
                         style={{ height: entry.height, justifyContent: 'flex-start' }}
                       >
-                        <Text style={[lineStyles.lineNumber, { textAlign: 'right' }]}>{entry.number}</Text>
+                        <Text style={[lineStyles.lineNumber, { textAlign: 'right', lineHeight: editorLineHeight }]}>{entry.number}</Text>
                       </View>
                     ))}
                   </View>
 
-                  {/* Plain Text Editor Surface (wraps against the screen) */}
-                  <View style={{ flex: 1, paddingLeft: GUTTER_PADDING }}>
+                  {/* Syntax-Highlighted Overlay + Transparent TextInput */}
+                  <View style={{ flex: 1, marginLeft: GUTTER_PADDING, minHeight: SCREEN_HEIGHT, position: 'relative' }}>
+                    <Text
+                      onTextLayout={(e) => setLayoutLines(e.nativeEvent.lines)}
+                      selectable={false}
+                      style={[styles.editHighlightLayer, { fontSize: editorFontSize, lineHeight: editorLineHeight }]}
+                    >
+                      {editHighlightedLines?.map((tokens, lineIdx) => (
+                        <React.Fragment key={lineIdx}>
+                          {tokens.map((token, tokenIdx) => (
+                            <Text key={tokenIdx} style={{ color: SYNTAX_COLORS[token.type] }}>
+                              {token.text}
+                            </Text>
+                          ))}
+                          {lineIdx < lines.length - 1 ? '\n' : null}
+                        </React.Fragment>
+                      ))}
+                      {editedContent.endsWith('\n') ? (
+                        <Text style={{ color: 'transparent' }}>{' '}</Text>
+                      ) : null}
+                    </Text>
+
                     <TextInput
                       ref={editRef}
-                      style={[styles.editInput, { paddingVertical: 0, paddingHorizontal: 0, color: '#ABB2BF', flex: 1 }]}
+                      style={[styles.editInput, { fontSize: editorFontSize, lineHeight: editorLineHeight }]}
                       value={editedContent}
                       onChangeText={handleContentChange}
                       onSelectionChange={handleSelectionChange}
@@ -1099,32 +1146,9 @@ export default function EditorScreen() {
                       textAlignVertical="top"
                       scrollEnabled={false}
                       cursorColor={Colors.accent}
+                      selectionColor="rgba(79, 140, 255, 0.35)"
+                      underlineColorAndroid="transparent"
                     />
-                  </View>
-
-                  {/* Hidden measurement layer: reports exact wrapped row positions */}
-                  <View
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: gutterWidth + GUTTER_PADDING,
-                      width: editTextWidth,
-                      opacity: 0,
-                      zIndex: -1,
-                    }}
-                    pointerEvents="none"
-                  >
-                    <Text
-                      onTextLayout={(e) => setLayoutLines(e.nativeEvent.lines)}
-                      style={{
-                        fontFamily: EDITOR_FONT,
-                        fontSize: EDITOR_FONT_SIZE,
-                        lineHeight: LINE_HEIGHT,
-                        color: '#ABB2BF',
-                      }}
-                    >
-                      {editedContent}
-                    </Text>
                   </View>
                 </View>
               ) : (
@@ -1147,6 +1171,8 @@ export default function EditorScreen() {
                           language={language}
                           lineNumber={idx + 1}
                           totalLines={lineCount}
+                          fontSize={editorFontSize}
+                          lineHeight={editorLineHeight}
                         />
                       </View>
                     );
@@ -1431,12 +1457,37 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.background,
   },
-  editInput: {
+  editHighlightLayer: {
     color: '#ABB2BF',
     fontSize: EDITOR_FONT_SIZE,
     fontFamily: EDITOR_FONT,
     lineHeight: LINE_HEIGHT,
     padding: 0,
+    paddingTop: 0,
+    paddingBottom: 0,
+    paddingLeft: 0,
+    paddingRight: 0,
+    includeFontPadding: false,
+    textAlignVertical: 'top',
+  },
+  editInput: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    color: 'transparent',
+    backgroundColor: 'transparent',
+    fontSize: EDITOR_FONT_SIZE,
+    fontFamily: EDITOR_FONT,
+    lineHeight: LINE_HEIGHT,
+    padding: 0,
+    paddingTop: 0,
+    paddingBottom: 0,
+    paddingLeft: 0,
+    paddingRight: 0,
+    margin: 0,
+    includeFontPadding: false,
     minHeight: SCREEN_HEIGHT,
     textAlignVertical: 'top',
   },

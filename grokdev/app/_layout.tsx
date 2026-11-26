@@ -2,6 +2,7 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { useRepoStore } from '../store/repoStore';
+import { useSettingsStore } from '../store/settingsStore';
 import { View, ActivityIndicator } from 'react-native';
 import Onboarding from '../components/Onboarding';
 import { Colors } from '../constants/theme';
@@ -9,6 +10,7 @@ import { Colors } from '../constants/theme';
 export default function RootLayout() {
   const { isAuthenticated, hasOnboarded, loadAuth, finishOnboarding } = useAuthStore();
   const { loadSavedRepo } = useRepoStore();
+  const { loadSettings } = useSettingsStore();
   const segments = useSegments();
   const router = useRouter();
   const [isInitialLoad, setIsInitialLoad] = useState(true);
@@ -16,8 +18,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     const init = async () => {
-      await loadAuth();
-      await loadSavedRepo();
+      await Promise.all([loadAuth(), loadSavedRepo(), loadSettings()]);
       setIsInitialLoad(false);
     };
     init();
@@ -33,8 +34,9 @@ export default function RootLayout() {
     if (isInitialLoad) return;
 
     const inAuthGroup = segments[0] === '(auth)';
+    const inOAuth = segments[0] === 'oauth';
 
-    if (!isAuthenticated && !inAuthGroup) {
+    if (!isAuthenticated && !inAuthGroup && !inOAuth) {
       // Redirect to the login page if not authenticated
       router.replace('/(auth)/login');
     } else if (isAuthenticated && inAuthGroup) {

@@ -1,23 +1,14 @@
-import Constants from 'expo-constants';
+const LIVE_API_URL = 'https://grokdev-api.vercel.app';
 
 /**
  * Dynamically determines the API Base URL.
+ * Defaults to the live Vercel backend unless overridden by EXPO_PUBLIC_API_BASE_URL.
  */
 const getApiBaseUrl = () => {
-  // 1. Check for the EXPO_PUBLIC_API_BASE_URL environment variable
-  const envUrl = process.env.EXPO_PUBLIC_API_BASE_URL;
+  const envUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim().replace(/\/+$/, '');
   if (envUrl) return envUrl;
 
-  // 2. Fallback for Local Development (Physical Devices / Emulators)
-  const debuggerHost = Constants.expoConfig?.hostUri;
-  const hostIp = debuggerHost?.split(':')[0];
-
-  if (hostIp) {
-    return `http://${hostIp}:5000`;
-  }
-
-  // 3. Last resort
-  return 'http://localhost:5000';
+  return LIVE_API_URL;
 };
 
 export const API_BASE_URL = getApiBaseUrl();

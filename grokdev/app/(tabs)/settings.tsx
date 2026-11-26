@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, Alert, StyleSheet, ScrollView, TextInput,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
 import { useModelStore } from '../../store/modelStore';
+import { useSettingsStore, type EditorFontSize } from '../../store/settingsStore';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Colors, Font, Radius, Spacing, Shadows } from '../../constants/theme';
@@ -24,8 +25,9 @@ const SectionRow = ({ children, onPress, last }: { children: React.ReactNode, on
 };
 
 export default function SettingsScreen() {
-  const { user, logout } = useAuthStore();
+  const { user, logout, resetOnboarding } = useAuthStore();
   const { selectedModel, geminiApiKey, loadApiKeys, setGeminiApiKey, clearGeminiApiKey, isKeysLoaded } = useModelStore();
+  const { editorFontSize, setEditorFontSize } = useSettingsStore();
   const [showKeyInput, setShowKeyInput] = useState(false);
   const [newApiKey, setNewApiKey] = useState('');
 
@@ -206,6 +208,54 @@ export default function SettingsScreen() {
             )}
           </Section>
 
+          {/* Editor & App */}
+          <Section title="Editor & App">
+            <SectionRow>
+              <View style={styles.rowLeading}>
+                <Ionicons name="text" size={20} color={Colors.accent} />
+                <View>
+                  <Text style={styles.rowTitle}>Code font size</Text>
+                  <Text style={styles.rowStatus}>{editorFontSize}px monospace</Text>
+                </View>
+              </View>
+              <View style={styles.fontSizeGroup}>
+                {([12, 13, 14, 16] as EditorFontSize[]).map((size) => {
+                  const active = editorFontSize === size;
+                  return (
+                    <TouchableOpacity
+                      key={size}
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                        setEditorFontSize(size);
+                      }}
+                      style={[styles.fontSizePill, active && styles.fontSizePillActive]}
+                    >
+                      <Text style={[styles.fontSizeText, active && styles.fontSizeTextActive]}>
+                        {size}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </SectionRow>
+            <SectionRow
+              last
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                resetOnboarding();
+              }}
+            >
+              <View style={styles.rowLeading}>
+                <Ionicons name="sparkles-outline" size={20} color={Colors.accent} />
+                <View>
+                  <Text style={styles.rowTitle}>View welcome tour</Text>
+                  <Text style={styles.rowStatus}>Replay the 3-step onboarding</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={Colors.textMuted} />
+            </SectionRow>
+          </Section>
+
           {/* Sign out */}
           <TouchableOpacity
             style={[styles.logoutButton, Shadows.card]}
@@ -334,6 +384,31 @@ const styles = StyleSheet.create({
     fontSize: Font.sizeXS,
     fontWeight: '600',
     fontFamily: Font.sans,
+  },
+  fontSizeGroup: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  fontSizePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  fontSizePillActive: {
+    backgroundColor: Colors.accentMuted,
+    borderColor: Colors.accent,
+  },
+  fontSizeText: {
+    color: Colors.textSecondary,
+    fontSize: Font.sizeXS,
+    fontWeight: '600',
+    fontFamily: Font.mono,
+  },
+  fontSizeTextActive: {
+    color: Colors.accent,
   },
   monoText: {
     color: Colors.textMuted,

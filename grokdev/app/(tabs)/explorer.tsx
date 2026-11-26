@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, Modal, Alert, Platform, FlatList, StyleSheet, InteractionManager } from 'react-native';
+import { View, Text, TouchableOpacity, ActivityIndicator, Modal, Alert, Platform, FlatList, StyleSheet, InteractionManager, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FlashList } from '@shopify/flash-list';
 const FList = FlashList as any;
@@ -15,6 +15,7 @@ import { Colors, Font, Radius, Spacing } from '../../constants/theme';
 const FileSystem: any = require('expo-file-system/legacy');
 
 import { API_BASE_URL } from '../../constants/Config';
+import { apiFetch } from '../../utils/api';
 
 // Map file extensions to icon & color
 function getFileIcon(fileName: string): { icon: string; color: string } {
@@ -69,6 +70,11 @@ export default function ExplorerScreen() {
   const [showBranchModal, setShowBranchModal] = useState(false);
   const [branchesLoading, setBranchesLoading] = useState(false);
 
+  // Quick file search & new file modal state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showNewFileModal, setShowNewFileModal] = useState(false);
+  const [newFileName, setNewFileName] = useState('');
+
   // Fetch branches list when repo changes
   useEffect(() => {
     if (currentRepo && token) {
@@ -96,7 +102,7 @@ export default function ExplorerScreen() {
     if (!currentRepo) return;
     try {
       setBranchesLoading(true);
-      const res = await fetch(
+      const res = await apiFetch(
         `${API_BASE_URL}/repos/${currentRepo.owner.login}/${currentRepo.name}/branches`,
         { headers: { Authorization: `Bearer ${token}` } }
       );
@@ -131,7 +137,7 @@ export default function ExplorerScreen() {
     try {
       setLoading(true);
       const branchParam = currentBranch ? `?branch=${encodeURIComponent(currentBranch)}` : '';
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}/repos/${currentRepo.owner.login}/${currentRepo.name}/tree${branchParam}`,
         { headers: { Authorization: `Bearer ${token}` } }
       );
@@ -186,7 +192,7 @@ export default function ExplorerScreen() {
 
       // Fetch from API
       const branchParam = currentBranch ? `&branch=${encodeURIComponent(currentBranch)}` : '';
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}/repos/${currentRepo.owner.login}/${currentRepo.name}/file?path=${path}${branchParam}`,
         { headers: { Authorization: `Bearer ${token}` } }
       );
@@ -225,7 +231,16 @@ export default function ExplorerScreen() {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   };
 
+  const isSearching = searchQuery.trim().length > 0;
+
   const filteredTree = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      return tree
+        .filter((item) => item.type !== 'tree' && item.path.toLowerCase().includes(q))
+        .sort((a: any, b: any) => a.path.localeCompare(b.path));
+    }
+
     return tree.filter(item => {
       if (currentPath === '') {
         return !item.path.includes('/');
@@ -238,7 +253,22 @@ export default function ExplorerScreen() {
       if (a.type !== 'tree' && b.type === 'tree') return 1;
       return a.path.localeCompare(b.path);
     });
-  }, [tree, currentPath]);
+  }, [tree, currentPath, searchQuery]);
+
+  const handleCreateNewFile = () => {
+    const cleaned = newFileName.trim().replace(/^\/+/, '');
+    if (!cleaned) {
+      Alert.alert('Invalid name', 'Please enter a file name.');
+      return;
+    }
+    const fullPath = currentPath ? `${currentPath}/${cleaned}` : cleaned;
+    const language = detectLanguage(fullPath);
+    setShowNewFileModal(false);
+    setNewFileName('');
+    setCurrentFile({ path: fullPath, content: '', language });
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    router.push('/editor');
+  };
 
   const navigateTo = (item: any) => {
     if (item.type === 'tree') {
@@ -291,6 +321,16 @@ export default function ExplorerScreen() {
             <Ionicons name="chevron-down" size={12} color={Colors.textSecondary} />
           </TouchableOpacity>
 
+          <TouchableOpacity
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              setShowNewFileModal(true);
+            }}
+            style={styles.iconBtn}
+          >
+            <Ionicons name="add" size={20} color={Colors.accent} />
+          </TouchableOpacity>
+
           {!isLocalMode && (
             <TouchableOpacity onPress={handleCloneRepo} style={styles.iconBtn}>
               {cloneLoading
@@ -300,6 +340,25 @@ export default function ExplorerScreen() {
             </TouchableOpacity>
           )}
         </View>
+
+      {/* Quick File Search */}
+      <View style={styles.searchBar}>
+        <Ionicons name="search" size={16} color={Colors.textMuted} />
+        <TextInput
+          style={styles.searchInput}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Search files in repository..."
+          placeholderTextColor={Colors.textMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        {isSearching && (
+          <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
+            <Ionicons name="close-circle" size={16} color={Colors.textMuted} />
+          </TouchableOpacity>
+        )}
+      </View>
 
       {/* Breadcrumb / Path Navigation */}
       <View style={styles.breadcrumbArea}>
@@ -328,7 +387,11 @@ export default function ExplorerScreen() {
           estimatedItemSize={60}
           renderItem={({ item }: { item: any }) => {
             const isDir = item.type === 'tree';
-            const fileName = currentPath === '' ? item.path : item.path.substring(currentPath.length + 1);
+            const fileName = isSearching
+              ? item.path
+              : currentPath === ''
+              ? item.path
+              : item.path.substring(currentPath.length + 1);
             const fileInfo = !isDir ? getFileIcon(fileName) : null;
 
             return (
@@ -425,6 +488,50 @@ export default function ExplorerScreen() {
                 )}
               />
             )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* New File Modal */}
+      <Modal visible={showNewFileModal} animationType="fade" transparent={true}>
+        <View style={styles.modalOverlayCenter}>
+          <View style={styles.newFileCard}>
+            <View style={styles.modalHeader}>
+              <View>
+                <Text style={styles.modalTitle}>New file</Text>
+                <Text style={styles.modalSubtitle}>
+                  {currentPath ? `Inside ${currentPath}/` : 'In repository root'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  setShowNewFileModal(false);
+                  setNewFileName('');
+                }}
+                style={styles.closeBtn}
+              >
+                <Ionicons name="close" size={20} color={Colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <TextInput
+              style={styles.newFileInput}
+              value={newFileName}
+              onChangeText={setNewFileName}
+              placeholder="e.g. utils/helper.ts"
+              placeholderTextColor={Colors.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus
+            />
+
+            <TouchableOpacity
+              onPress={handleCreateNewFile}
+              disabled={!newFileName.trim()}
+              style={[styles.createFileBtn, !newFileName.trim() && { opacity: 0.45 }]}
+            >
+              <Text style={styles.createFileBtnText}>Create & Open in Editor</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -532,6 +639,63 @@ const styles = StyleSheet.create({
   },
   backBtn: {
     marginLeft: Spacing.sm,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: Radius.md,
+    marginHorizontal: Spacing.xl,
+    marginBottom: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    height: 40,
+    gap: Spacing.sm,
+  },
+  searchInput: {
+    flex: 1,
+    color: Colors.textPrimary,
+    fontSize: Font.sizeSM,
+    fontFamily: Font.sans,
+    paddingVertical: 0,
+  },
+  modalOverlayCenter: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.xxl,
+  },
+  newFileCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.xl,
+    padding: Spacing.xxl,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  newFileInput: {
+    backgroundColor: Colors.surfaceMuted,
+    color: Colors.textPrimary,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 12,
+    fontSize: Font.sizeMD,
+    fontFamily: Font.mono,
+    marginBottom: Spacing.lg,
+  },
+  createFileBtn: {
+    backgroundColor: Colors.accent,
+    borderRadius: Radius.md,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  createFileBtnText: {
+    color: '#fff',
+    fontSize: Font.sizeMD,
+    fontWeight: '600',
+    fontFamily: Font.sans,
   },
   treeItem: {
     flexDirection: 'row',

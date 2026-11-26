@@ -83,7 +83,7 @@ router.post('/:owner/:repo/commit', authMiddleware, async (req: AuthRequest, res
   const repo = req.params.repo as string;
   const { path, content, message, sha, branch } = req.body;
 
-  if (!path || !content || !message) {
+  if (!path || content === undefined || content === null || !message) {
     return res.status(400).json({ error: 'Missing required fields' });
   }
 

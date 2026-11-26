@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors, Font, Radius, Spacing, Shadows } from '../../constants/theme';
 
 import { API_BASE_URL } from '../../constants/Config';
+import { apiFetch } from '../../utils/api';
 
 export default function GitHubScreen() {
   const { token } = useAuthStore();
@@ -25,7 +26,7 @@ export default function GitHubScreen() {
   const fetchRepos = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`${API_BASE_URL}/repos`, {
+      const response = await apiFetch(`${API_BASE_URL}/repos`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await response.json();
